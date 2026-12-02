@@ -1120,7 +1120,8 @@
         </p>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button type="button" class="btn btn-sm" id="btnNewProject">+ New Project</button>
+        <button type="button" class="btn btn-sm" id="btnLoadSample">Load Sample Data</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btnNewProject">+ New Project</button>
       </div>
     </section>
 
@@ -1132,7 +1133,7 @@
         <div class="metric-sub" id="metricProjectsHint">Dynamic cap</div>
       </div>
       <div class="glass-card specular-card metric-card">
-        <div class="metric-label">Row Budget Used</div>
+        <div class="metric-label">Project Lanes Used</div>
         <div class="metric-value" id="metricRows">1 / 24</div>
         <div class="budget-bar-track"><div class="budget-bar-fill" id="budgetBarFill" style="width:4%;"></div></div>
       </div>
@@ -1599,7 +1600,7 @@
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+            if (parsed && Array.isArray(parsed.projects)) {
               return parsed;
             }
           }
@@ -1680,19 +1681,22 @@
         document.getElementById('syncStatusDot').style.color =
           (activeProj && activeProj.driveFileId) ? 'var(--emerald-bright)' : 'var(--accent-amber)';
 
-        // Telemetry
-        document.getElementById('metricProjects').textContent = `${state.projects.length} / ${budget.dynamicMaxProjects}`;
+        // Telemetry (responsive to visible projects)
+        const visibleRowsCount = visibleProjects.reduce((acc, p) => acc + p.rows.length, 0);
+        document.getElementById('metricProjects').textContent = `${visibleProjects.length} / ${budget.dynamicMaxProjects}`;
         document.getElementById('metricProjectsHint').textContent =
-          budget.maxRowsInAnyProject > 3 ? `Capped by ${budget.maxRowsInAnyProject}-row project` : 'Up to 8 tabs';
-        document.getElementById('metricRows').textContent = `${budget.totalRows} / ${TOTAL_ROW_BUDGET}`;
-        const pct = Math.min(100, Math.round((budget.totalRows / TOTAL_ROW_BUDGET) * 100));
+          visibleProjects.length === 0 ? 'No active tabs' : (budget.maxRowsInAnyProject > 3 ? `Capped by ${budget.maxRowsInAnyProject}-lane project` : 'Up to 8 tabs');
+        document.getElementById('metricRows').textContent = `${visibleRowsCount} / ${TOTAL_ROW_BUDGET}`;
+        const pct = Math.min(100, Math.round((visibleRowsCount / TOTAL_ROW_BUDGET) * 100));
         const barFill = document.getElementById('budgetBarFill');
         barFill.style.width = pct + '%';
         barFill.classList.toggle('warn', pct >= 85);
 
         document.getElementById('budgetSubtitle').textContent = activeProj
-          ? `Project "${activeProj.name}" has ${activeProj.rows.length} row(s) — max ${budget.dynamicMaxProjects} projects allowed (${budget.remainingRows} row slots remaining).`
-          : `No projects visible for ${activeUserEmail}. Create a new project or switch identity.`;
+          ? `Project "${activeProj.name}" has ${activeProj.rows.length} lane(s) — max ${budget.dynamicMaxProjects} projects allowed (${budget.remainingRows} lane slots remaining).`
+          : (state.projects.length === 0
+              ? 'No projects yet. Create a new project or load sample data to explore.'
+              : `No projects visible for ${activeUserEmail}. Create a new project or load sample data.`);
 
         if (activeProj) {
           const allTasks = activeProj.rows.flatMap((r) => r.tasks);
@@ -1706,8 +1710,8 @@
         } else {
           document.getElementById('metricTasks').textContent = '0';
           document.getElementById('metricDoneCount').textContent = '0 Done';
-          document.getElementById('metricRole').textContent = 'Restricted';
-          document.getElementById('metricRoleHint').textContent = 'Not a participant';
+          document.getElementById('metricRole').textContent = state.projects.length === 0 ? 'Ready' : 'Restricted';
+          document.getElementById('metricRoleHint').textContent = state.projects.length === 0 ? 'Create or load sample' : 'Not a participant';
         }
 
         // Tabs
@@ -1739,13 +1743,19 @@
 
         if (!activeProj) {
           toolbar.style.display = 'none';
+          const isEmptyWorkspace = state.projects.length === 0;
           rowsStack.innerHTML = `
             <div class="glass-card" style="padding:28px; text-align:center;">
-              <h3 style="margin:0 0 8px; font-family:var(--font-display);">No Visible Projects for ${escapeHtml(activeUserEmail)}</h3>
+              <h3 style="margin:0 0 8px; font-family:var(--font-display);">${isEmptyWorkspace ? 'No Projects Yet' : 'No Visible Projects for ' + escapeHtml(activeUserEmail)}</h3>
               <p style="margin:0 0 14px; color:var(--text-muted); font-size:13px;">
-                You are not listed as an Owner or Collaborator on any existing tab. Create a new project or switch identity.
+                ${isEmptyWorkspace
+                  ? 'Start fresh with a new project tab or load sample data to explore multi-lane Kanban boards.'
+                  : 'You are not listed as an Owner or Collaborator on any existing tab. Create a new project or load sample data.'}
               </p>
-              <button type="button" class="btn btn-sm btn-primary" onclick="document.getElementById('btnNewProject').click()">+ Create My Project</button>
+              <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-primary" onclick="document.getElementById('btnNewProject').click()">+ Create My Project</button>
+                <button type="button" class="btn btn-sm" onclick="document.getElementById('btnLoadSample').click()">Load Sample Data</button>
+              </div>
             </div>`;
           return;
         }
@@ -1755,7 +1765,7 @@
         document.getElementById('btnRenameProject').disabled = !ownerMode;
         document.getElementById('btnManageParticipants').disabled = !ownerMode;
         document.getElementById('btnAddRow').disabled = !ownerMode || !budget.canAddRow;
-        document.getElementById('btnDeleteProject').disabled = !ownerMode || state.projects.length <= 1;
+        document.getElementById('btnDeleteProject').disabled = !ownerMode;
 
         const roleBadge = document.getElementById('activeRoleBadge');
         roleBadge.textContent = ownerMode ? 'Owner' : 'Collaborator';
@@ -2198,19 +2208,123 @@
 
       document.getElementById('btnDeleteProject').addEventListener('click', () => {
         const proj = getActiveProject();
-        if (!proj || !isOwner(proj) || state.projects.length <= 1) return;
+        if (!proj || !isOwner(proj)) return;
         openConfirmDialog({
           title: 'Delete Project Tab',
-          message: `Delete project tab "${proj.name}" and all its rows?`,
+          message: `Delete project tab "${proj.name}" and all its lanes?`,
           confirmLabel: 'Delete Tab',
           onConfirm: () => {
             state.projects = state.projects.filter((p) => p.id !== proj.id);
-            state.activeProjectId = state.projects[0].id;
+            state.activeProjectId = state.projects[0] ? state.projects[0].id : null;
             saveState();
             render();
             showToast('Project deleted.');
           }
         });
+      });
+
+      document.getElementById('btnLoadSample').addEventListener('click', () => {
+        const ownerEmail = activeUserEmail || 'owner@example.com';
+        const ownerName = activeUserEmail ? activeUserEmail.split('@')[0] : 'Project Owner';
+        const p1OwnerId = uid('part');
+        const p1CollabId = uid('part');
+        const p2OwnerId = uid('part');
+        const sample1 = {
+          id: uid('proj'),
+          name: 'Q4 Product Launch',
+          driveFileId: null,
+          lastSyncedAt: null,
+          participants: [
+            { id: p1OwnerId, name: ownerName, email: ownerEmail, role: 'owner' },
+            { id: p1CollabId, name: 'Alex Rivera', email: 'alex.collab@example.com', role: 'collaborator' }
+          ],
+          rows: [
+            {
+              id: uid('row'),
+              name: 'Week 1 · Core Architecture',
+              tasks: [
+                {
+                  id: uid('task'),
+                  title: 'Finalize OAuth2 Drive sync flow',
+                  description: 'Verify per-project JSON sharing and role-based permissions.',
+                  column: 'done',
+                  priority: 'high',
+                  assigneeId: p1OwnerId,
+                  dueDate: '',
+                  notes: [{ id: uid('note'), author: ownerName, text: 'Tested with External audience.', createdAt: new Date().toISOString() }]
+                },
+                {
+                  id: uid('task'),
+                  title: 'Design multi-lane Kanban UI',
+                  description: 'Apply Dr. Doom Emerald palette and responsive grid.',
+                  column: 'review',
+                  priority: 'medium',
+                  assigneeId: p1CollabId,
+                  dueDate: '',
+                  notes: []
+                }
+              ]
+            },
+            {
+              id: uid('row'),
+              name: 'Week 2 · Dependency: QA & Email Reports',
+              tasks: [
+                {
+                  id: uid('task'),
+                  title: 'Verify Gmail & Outlook status links',
+                  description: 'Confirm recipients pre-populate from project roles.',
+                  column: 'inprogress',
+                  priority: 'high',
+                  assigneeId: p1CollabId,
+                  dueDate: '',
+                  notes: []
+                },
+                {
+                  id: uid('task'),
+                  title: 'Run mobile portrait & landscape audit',
+                  description: 'Ensure zero horizontal overflow at 390x844 and 844x390.',
+                  column: 'todo',
+                  priority: 'critical',
+                  assigneeId: p1OwnerId,
+                  dueDate: '',
+                  notes: []
+                }
+              ]
+            }
+          ]
+        };
+        const sample2 = {
+          id: uid('proj'),
+          name: 'API Migration',
+          driveFileId: null,
+          lastSyncedAt: null,
+          participants: [
+            { id: p2OwnerId, name: ownerName, email: ownerEmail, role: 'owner' }
+          ],
+          rows: [
+            {
+              id: uid('row'),
+              name: 'Dependency: Auth Gateway',
+              tasks: [
+                {
+                  id: uid('task'),
+                  title: 'Rotate staging service credentials',
+                  description: 'Zero secrets in client bundle.',
+                  column: 'todo',
+                  priority: 'medium',
+                  assigneeId: p2OwnerId,
+                  dueDate: '',
+                  notes: []
+                }
+              ]
+            }
+          ]
+        };
+        state.projects.push(sample1, sample2);
+        state.activeProjectId = sample1.id;
+        saveState();
+        render();
+        showToast('Loaded 2 sample projects (3 lanes).');
       });
 
       // --- Participants Modal ---
