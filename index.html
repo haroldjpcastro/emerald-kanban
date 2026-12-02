@@ -324,6 +324,8 @@
       }
       .brand-sub {
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       #activeUserLabel {
         max-width: 78px;
@@ -944,9 +946,11 @@
     input[type="text"],
     input[type="email"],
     input[type="date"],
+    input[type="number"],
     select,
     textarea {
       width: 100%;
+      min-width: 0;
       padding: 9px 11px;
       border-radius: 10px;
       border: 1px solid var(--glass-border);
@@ -1178,6 +1182,7 @@
         <button type="button" class="btn btn-sm" id="btnManageParticipants" title="Manage project participants &amp; roles">+ Participants</button>
       </div>
       <div class="project-actions-right">
+        <button type="button" class="btn btn-sm" id="btnExportCsv" title="Export Done &amp; quoted jobs to CSV">Export CSV</button>
         <button type="button" class="btn btn-sm btn-primary" id="btnAddRow">
           <span>+ Add Kanban Row</span>
         </button>
@@ -1242,6 +1247,25 @@
           <input type="date" id="taskDueInput">
         </div>
 
+        <!-- Optional Job Value & Time -->
+        <details id="jobCostingDetails" style="background:var(--bg-subcard); border:1px solid var(--glass-border); border-radius:10px; padding:8px 10px;">
+          <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--text-secondary);">Job Value &amp; Time (Optional)</summary>
+          <div class="form-row-2" style="margin-top:10px; grid-template-columns: repeat(3, minmax(0, 1fr));">
+            <div>
+              <label class="field-label" for="taskQuotedInput">Quoted ($)</label>
+              <input type="number" id="taskQuotedInput" min="0" step="0.01" placeholder="0">
+            </div>
+            <div>
+              <label class="field-label" for="taskHoursInput">Hours</label>
+              <input type="number" id="taskHoursInput" min="0" step="0.25" placeholder="0">
+            </div>
+            <div>
+              <label class="field-label" for="taskCostInput">Direct Cost ($)</label>
+              <input type="number" id="taskCostInput" min="0" step="0.01" placeholder="0">
+            </div>
+          </div>
+        </details>
+
         <!-- Notes Section (Owners & Collaborators can add notes) -->
         <div>
           <label class="field-label">Notes &amp; Updates</label>
@@ -1253,7 +1277,10 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-sm btn-danger" id="btnDeleteTask">Delete Task</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-danger" id="btnDeleteTask">Delete Task</button>
+            <button type="button" class="btn btn-sm" id="btnCopyClientUpdate" title="Copy client-safe update (excludes internal costs)">Copy Client Update</button>
+          </div>
           <div style="display:flex; gap:8px;">
             <button type="button" class="btn btn-sm" data-close-modal="taskModal">Cancel</button>
             <button type="submit" class="btn btn-sm btn-primary" id="btnSaveTask">Save Changes</button>
@@ -1400,6 +1427,20 @@
             When an email is active, only tabs where that email is an Owner or Collaborator are shown, and permissions automatically lock to that role.
           </p>
         </div>
+
+        <hr style="border:none; border-top:1px solid var(--glass-border); width:100%; margin:4px 0;">
+
+        <div>
+          <label class="field-label">Offline Backup &amp; Portability</label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" id="btnExportJson">Export Backup (.json)</button>
+            <button type="button" class="btn btn-sm" id="btnImportJson">Import (.json)</button>
+            <input type="file" id="importJsonFile" accept=".json,application/json" style="display:none;">
+          </div>
+          <p style="font-size:11px; color:var(--text-muted); margin:6px 0 0;">
+            Supports EmeraldFlow JSON backups and Trello board JSON exports.
+          </p>
+        </div>
       </div>
     </div>
   </div>
@@ -1462,11 +1503,17 @@
       'use strict';
       try {
 
+      // --- White-Label / Custom Deployment Config ---
+      const APP_CONFIG = {
+        oauthClientId: '423304464479-6j2et328vqca33rloifpse7sssrh520s.apps.googleusercontent.com',
+        telemetryMode: 'lanes' // 'lanes' (default) | 'cash' (Board-to-Cash KPIs)
+      };
+
       // --- Constants ---
       const STORAGE_KEY = 'emerald_kanban_v1';
       const IDENTITY_KEY = 'emerald_kanban_identity';
       const OAUTH_CLIENT_KEY = 'emerald_kanban_oauth_client_id';
-      const DEFAULT_OAUTH_CLIENT_ID = '423304464479-6j2et328vqca33rloifpse7sssrh520s.apps.googleusercontent.com';
+      const DEFAULT_OAUTH_CLIENT_ID = APP_CONFIG.oauthClientId;
       const TOTAL_ROW_BUDGET = 24;
       const MAX_PROJECTS_CAP = 8;
       const COLUMNS = [
@@ -1709,38 +1756,67 @@
         document.getElementById('syncStatusDot').style.color =
           (activeProj && activeProj.driveFileId) || isCloudMode ? 'var(--emerald-bright)' : 'var(--accent-amber)';
 
-        // Telemetry (responsive to visible projects)
+        // Telemetry (switchable via APP_CONFIG.telemetryMode: 'lanes' | 'cash')
         const visibleRowsCount = visibleProjects.reduce((acc, p) => acc + p.rows.length, 0);
-        document.getElementById('metricProjects').textContent = `${visibleProjects.length} / ${budget.dynamicMaxProjects}`;
-        document.getElementById('metricProjectsHint').textContent =
-          visibleProjects.length === 0 ? 'No active tabs' : (budget.maxRowsInAnyProject > 3 ? `Capped by ${budget.maxRowsInAnyProject}-lane project` : 'Up to 8 tabs');
-        document.getElementById('metricRows').textContent = `${visibleRowsCount} / ${TOTAL_ROW_BUDGET}`;
-        const pct = Math.min(100, Math.round((visibleRowsCount / TOTAL_ROW_BUDGET) * 100));
+        const metricCards = document.querySelectorAll('.metrics-row .metric-card');
         const barFill = document.getElementById('budgetBarFill');
-        barFill.style.width = pct + '%';
-        barFill.classList.toggle('warn', pct >= 85);
+        if (APP_CONFIG.telemetryMode === 'cash') {
+          const allVisTasks = visibleProjects.flatMap((p) => p.rows.flatMap((r) => r.tasks));
+          const activeJobs = allVisTasks.filter((t) => t.column !== 'done');
+          const doneJobs = allVisTasks.filter((t) => t.column === 'done');
+          const pipelineVal = activeJobs.reduce((s, t) => s + (Number(t.quotedAmount) || 0), 0);
+          const readyVal = doneJobs.reduce((s, t) => s + (Number(t.quotedAmount) || 0), 0);
+          const readyHrs = doneJobs.reduce((s, t) => s + (Number(t.hoursLogged) || 0), 0);
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const overdueCount = activeJobs.filter((t) => t.dueDate && t.dueDate <= todayIso).length;
+          if (metricCards[0]) metricCards[0].querySelector('.metric-label').textContent = 'Active Jobs';
+          if (metricCards[1]) metricCards[1].querySelector('.metric-label').textContent = 'Pipeline Value';
+          if (metricCards[2]) metricCards[2].querySelector('.metric-label').textContent = 'Ready to Bill';
+          if (metricCards[3]) metricCards[3].querySelector('.metric-label').textContent = 'Due / Overdue';
+          document.getElementById('metricProjects').textContent = String(activeJobs.length);
+          document.getElementById('metricProjectsHint').textContent = `${visibleProjects.length} active project(s)`;
+          document.getElementById('metricRows').textContent = '$' + pipelineVal.toLocaleString();
+          barFill.parentElement.style.display = 'none';
+          document.getElementById('metricTasks').textContent = '$' + readyVal.toLocaleString();
+          document.getElementById('metricDoneCount').textContent = `${readyHrs}h logged in Done`;
+          document.getElementById('metricRole').textContent = String(overdueCount);
+          document.getElementById('metricRoleHint').textContent = overdueCount ? 'Needs attention' : 'All on schedule';
+        } else {
+          if (metricCards[0]) metricCards[0].querySelector('.metric-label').textContent = 'Active Projects';
+          if (metricCards[1]) metricCards[1].querySelector('.metric-label').textContent = 'Project Lanes Used';
+          if (metricCards[2]) metricCards[2].querySelector('.metric-label').textContent = 'Tasks in Project';
+          if (metricCards[3]) metricCards[3].querySelector('.metric-label').textContent = 'Your Access Role';
+          barFill.parentElement.style.display = '';
+          document.getElementById('metricProjects').textContent = `${visibleProjects.length} / ${budget.dynamicMaxProjects}`;
+          document.getElementById('metricProjectsHint').textContent =
+            visibleProjects.length === 0 ? 'No active tabs' : (budget.maxRowsInAnyProject > 3 ? `Capped by ${budget.maxRowsInAnyProject}-lane project` : 'Up to 8 tabs');
+          document.getElementById('metricRows').textContent = `${visibleRowsCount} / ${TOTAL_ROW_BUDGET}`;
+          const pct = Math.min(100, Math.round((visibleRowsCount / TOTAL_ROW_BUDGET) * 100));
+          barFill.style.width = pct + '%';
+          barFill.classList.toggle('warn', pct >= 85);
+
+          if (activeProj) {
+            const allTasks = activeProj.rows.flatMap((r) => r.tasks);
+            const doneTasks = allTasks.filter((t) => t.column === 'done').length;
+            document.getElementById('metricTasks').textContent = String(allTasks.length);
+            document.getElementById('metricDoneCount').textContent = `${doneTasks} Done`;
+            const role = getUserRoleInProject(activeProj);
+            document.getElementById('metricRole').textContent = role === 'owner' ? 'Owner' : 'Collaborator';
+            document.getElementById('metricRoleHint').textContent =
+              role === 'owner' ? 'Full edit & Drive sync' : 'Move tasks & add notes';
+          } else {
+            document.getElementById('metricTasks').textContent = '0';
+            document.getElementById('metricDoneCount').textContent = '0 Done';
+            document.getElementById('metricRole').textContent = state.projects.length === 0 ? 'Ready' : 'Restricted';
+            document.getElementById('metricRoleHint').textContent = state.projects.length === 0 ? 'Create or load sample' : 'Not a participant';
+          }
+        }
 
         document.getElementById('budgetSubtitle').textContent = activeProj
           ? `Project "${activeProj.name}" has ${activeProj.rows.length} lane(s) — max ${budget.dynamicMaxProjects} projects allowed (${budget.remainingRows} lane slots remaining).`
           : (state.projects.length === 0
               ? 'No projects yet. Create a new project or load sample data to explore.'
               : `No projects visible for ${activeUserEmail}. Create a new project or load sample data.`);
-
-        if (activeProj) {
-          const allTasks = activeProj.rows.flatMap((r) => r.tasks);
-          const doneTasks = allTasks.filter((t) => t.column === 'done').length;
-          document.getElementById('metricTasks').textContent = String(allTasks.length);
-          document.getElementById('metricDoneCount').textContent = `${doneTasks} Done`;
-          const role = getUserRoleInProject(activeProj);
-          document.getElementById('metricRole').textContent = role === 'owner' ? 'Owner' : 'Collaborator';
-          document.getElementById('metricRoleHint').textContent =
-            role === 'owner' ? 'Full edit & Drive sync' : 'Move tasks & add notes';
-        } else {
-          document.getElementById('metricTasks').textContent = '0';
-          document.getElementById('metricDoneCount').textContent = '0 Done';
-          document.getElementById('metricRole').textContent = state.projects.length === 0 ? 'Ready' : 'Restricted';
-          document.getElementById('metricRoleHint').textContent = state.projects.length === 0 ? 'Create or load sample' : 'Not a participant';
-        }
 
         // Tabs
         const tabsBar = document.getElementById('tabsBar');
@@ -1919,6 +1995,7 @@
                 card.dataset.rowId = row.id;
 
                 const assignee = activeProj.participants.find((p) => p.id === task.assigneeId);
+                const quotedTag = Number(task.quotedAmount) > 0 ? `$${Number(task.quotedAmount).toLocaleString()} ` : '';
                 card.innerHTML = `
                   <div class="task-top">
                     <div class="task-title">${escapeHtml(task.title)}</div>
@@ -1927,7 +2004,7 @@
                   ${task.description ? `<div class="task-desc">${escapeHtml(task.description)}</div>` : ''}
                   <div class="task-footer">
                     <span class="task-assignee">${assignee ? '👤 ' + escapeHtml(assignee.name) : 'Unassigned'}</span>
-                    <span>${task.notes && task.notes.length ? '💬 ' + task.notes.length : ''}${task.dueDate ? ' · ' + escapeHtml(task.dueDate) : ''}</span>
+                    <span>${quotedTag}${task.notes && task.notes.length ? '💬 ' + task.notes.length : ''}${task.dueDate ? ' · ' + escapeHtml(task.dueDate) : ''}</span>
                   </div>
                 `;
 
@@ -2023,12 +2100,17 @@
         document.getElementById('taskPrioritySelect').value = task ? task.priority : 'medium';
         document.getElementById('taskAssigneeSelect').value = task ? (task.assigneeId || '') : '';
         document.getElementById('taskDueInput').value = task ? (task.dueDate || '') : '';
+        document.getElementById('taskQuotedInput').value = task && task.quotedAmount ? task.quotedAmount : '';
+        document.getElementById('taskHoursInput').value = task && task.hoursLogged ? task.hoursLogged : '';
+        document.getElementById('taskCostInput').value = task && task.directCost ? task.directCost : '';
+        document.getElementById('jobCostingDetails').open = Boolean(task && (task.quotedAmount || task.hoursLogged || task.directCost));
 
         // Enforce Collaborator vs Owner field locks
-        ['taskTitleInput', 'taskDescInput', 'taskPrioritySelect', 'taskAssigneeSelect', 'taskDueInput'].forEach((id) => {
+        ['taskTitleInput', 'taskDescInput', 'taskPrioritySelect', 'taskAssigneeSelect', 'taskDueInput', 'taskQuotedInput', 'taskHoursInput', 'taskCostInput'].forEach((id) => {
           document.getElementById(id).disabled = !ownerMode;
         });
         document.getElementById('btnDeleteTask').style.display = (task && ownerMode) ? 'inline-flex' : 'none';
+        document.getElementById('btnCopyClientUpdate').style.display = task ? 'inline-flex' : 'none';
 
         editingTaskNotes = task && Array.isArray(task.notes) ? [...task.notes] : [];
         renderNotesList();
@@ -2085,6 +2167,9 @@
             priority: document.getElementById('taskPrioritySelect').value,
             assigneeId: document.getElementById('taskAssigneeSelect').value,
             dueDate: document.getElementById('taskDueInput').value,
+            quotedAmount: parseFloat(document.getElementById('taskQuotedInput').value) || 0,
+            hoursLogged: parseFloat(document.getElementById('taskHoursInput').value) || 0,
+            directCost: parseFloat(document.getElementById('taskCostInput').value) || 0,
             notes: editingTaskNotes
           });
           showToast('Task created.');
@@ -2099,6 +2184,9 @@
               task.priority = document.getElementById('taskPrioritySelect').value;
               task.assigneeId = document.getElementById('taskAssigneeSelect').value;
               task.dueDate = document.getElementById('taskDueInput').value;
+              task.quotedAmount = parseFloat(document.getElementById('taskQuotedInput').value) || 0;
+              task.hoursLogged = parseFloat(document.getElementById('taskHoursInput').value) || 0;
+              task.directCost = parseFloat(document.getElementById('taskCostInput').value) || 0;
             }
             task.column = destCol;
             task.notes = editingTaskNotes;
@@ -2253,15 +2341,162 @@
         });
       });
 
+      document.getElementById('btnCopyClientUpdate').addEventListener('click', () => {
+        const proj = getActiveProject();
+        const rowId = document.getElementById('taskRowSelect').value;
+        const row = proj && proj.rows.find((r) => r.id === rowId);
+        const colId = document.getElementById('taskColSelect').value;
+        const col = COLUMNS.find((c) => c.id === colId);
+        const title = document.getElementById('taskTitleInput').value.trim();
+        const due = document.getElementById('taskDueInput').value;
+        const quoted = parseFloat(document.getElementById('taskQuotedInput').value) || 0;
+        const lines = [
+          `Status Update — ${proj ? proj.name : 'Project'}`,
+          `Item: ${title}${row ? ' (' + row.name + ')' : ''}`,
+          `Stage: ${col ? col.label : colId}`
+        ];
+        if (due) lines.push(`Target Date: ${due}`);
+        if (quoted > 0) lines.push(`Quoted Value: $${quoted.toLocaleString()}`);
+        navigator.clipboard.writeText(lines.join('\n')).then(() => showToast('Client-safe update copied.'));
+      });
+
+      document.getElementById('btnExportCsv').addEventListener('click', () => {
+        const proj = getActiveProject();
+        if (!proj) return;
+        const rowsOut = [];
+        proj.rows.forEach((r) => {
+          r.tasks.forEach((t) => {
+            const q = Number(t.quotedAmount) || 0;
+            const h = Number(t.hoursLogged) || 0;
+            const c = Number(t.directCost) || 0;
+            if (t.column === 'done' || q > 0 || h > 0) {
+              const assignee = proj.participants.find((p) => p.id === t.assigneeId);
+              const colObj = COLUMNS.find((col) => col.id === t.column);
+              const csvCell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+              rowsOut.push([
+                csvCell(r.name),
+                csvCell(t.title),
+                csvCell(colObj ? colObj.label : t.column),
+                csvCell(assignee ? assignee.name : 'Unassigned'),
+                h,
+                q.toFixed(2),
+                c.toFixed(2),
+                (q - c).toFixed(2),
+                csvCell(t.dueDate || '')
+              ].join(','));
+            }
+          });
+        });
+        if (rowsOut.length === 0) {
+          showToast('Mark a job Done or add Job Value & Time first.');
+          return;
+        }
+        const header = 'Lane,Job Title,Status,Assignee,Hours,Quoted Amount,Direct Cost,Net Margin,Due Date';
+        const blob = new Blob([header + '\n' + rowsOut.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `EmeraldFlow_${proj.name.replace(/[^a-z0-9]+/gi, '_')}_Billable.csv`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        showToast(`Exported ${rowsOut.length} billable/done row(s) to CSV.`);
+      });
+
+      document.getElementById('btnExportJson').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `EmeraldFlow_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        showToast('Backup JSON exported.');
+      });
+
+      document.getElementById('btnImportJson').addEventListener('click', () => {
+        document.getElementById('importJsonFile').click();
+      });
+
+      document.getElementById('importJsonFile').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const data = JSON.parse(reader.result);
+            // 1) Native EmeraldFlow backup
+            if (data && Array.isArray(data.projects)) {
+              const count = mergeDriveProjects(data.projects);
+              if (data.projects.length > 0 && count === 0) {
+                state.projects = data.projects;
+                state.activeProjectId = data.projects[0].id;
+                saveState();
+                render();
+              }
+              closeModal('authModal');
+              showToast(`Imported ${data.projects.length} EmeraldFlow project(s).`);
+            // 2) Silent Trello JSON auto-detect (lists + cards)
+            } else if (data && Array.isArray(data.lists) && Array.isArray(data.cards)) {
+              const ownerEmail = activeUserEmail || 'owner@example.com';
+              const ownerName = activeUserEmail ? activeUserEmail.split('@')[0] : 'Project Owner';
+              const openLists = data.lists.filter((l) => !l.closed);
+              const mapCol = (name) => {
+                const n = String(name || '').toLowerCase();
+                if (n.includes('done') || n.includes('complete')) return 'done';
+                if (n.includes('review') || n.includes('qa') || n.includes('approv')) return 'review';
+                if (n.includes('progress') || n.includes('doing')) return 'inprogress';
+                return 'todo';
+              };
+              const tasks = data.cards.filter((c) => !c.closed).map((c) => {
+                const list = openLists.find((l) => l.id === c.idList);
+                return {
+                  id: uid('task'),
+                  title: c.name || 'Untitled Card',
+                  description: c.desc || '',
+                  column: mapCol(list ? list.name : ''),
+                  priority: 'medium',
+                  assigneeId: '',
+                  dueDate: c.due ? String(c.due).slice(0, 10) : '',
+                  quotedAmount: 0,
+                  hoursLogged: 0,
+                  directCost: 0,
+                  notes: []
+                };
+              });
+              const importedProj = {
+                id: uid('proj'),
+                name: data.name || 'Trello Import',
+                driveFileId: null,
+                lastSyncedAt: null,
+                participants: [{ id: uid('part'), name: ownerName, email: ownerEmail, role: 'owner' }],
+                rows: [{ id: uid('row'), name: 'Imported Board', tasks }]
+              };
+              state.projects.push(importedProj);
+              state.activeProjectId = importedProj.id;
+              saveState();
+              render();
+              closeModal('authModal');
+              showToast(`Imported Trello board "${importedProj.name}" (${tasks.length} cards).`);
+            } else {
+              showToast('Unrecognized JSON format.');
+            }
+          } catch (_) {
+            showToast('Invalid JSON file.');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
       document.getElementById('btnLoadSample').addEventListener('click', () => {
         const ownerEmail = activeUserEmail || 'owner@example.com';
         const ownerName = activeUserEmail ? activeUserEmail.split('@')[0] : 'Project Owner';
         const p1OwnerId = uid('part');
         const p1CollabId = uid('part');
         const p2OwnerId = uid('part');
+        const today = new Date();
+        const addDays = (d) => new Date(today.getTime() + d * 86400000).toISOString().slice(0, 10);
         const sample1 = {
           id: uid('proj'),
-          name: 'Q4 Product Launch',
+          name: 'Client Deliverables · Acme Corp',
           driveFileId: null,
           lastSyncedAt: null,
           participants: [
@@ -2271,52 +2506,64 @@
           rows: [
             {
               id: uid('row'),
-              name: 'Week 1 · Core Architecture',
+              name: 'Week 1 · Active Fulfillment',
               tasks: [
                 {
                   id: uid('task'),
-                  title: 'Finalize OAuth2 Drive sync flow',
-                  description: 'Verify per-project JSON sharing and role-based permissions.',
+                  title: 'Brand & Landing Page Audit',
+                  description: 'Delivered conversion teardown and priority punch list.',
                   column: 'done',
                   priority: 'high',
                   assigneeId: p1OwnerId,
-                  dueDate: '',
-                  notes: [{ id: uid('note'), author: ownerName, text: 'Tested with External audience.', createdAt: new Date().toISOString() }]
+                  dueDate: addDays(-1),
+                  quotedAmount: 2400,
+                  hoursLogged: 8.5,
+                  directCost: 350,
+                  notes: [{ id: uid('note'), author: ownerName, text: 'Client signed off — ready for invoice.', createdAt: new Date().toISOString() }]
                 },
                 {
                   id: uid('task'),
-                  title: 'Design multi-lane Kanban UI',
-                  description: 'Apply Dr. Doom Emerald palette and responsive grid.',
+                  title: 'CRM Pipeline & Email Automation',
+                  description: 'Connect lead capture form to automated follow-up sequence.',
                   column: 'review',
-                  priority: 'medium',
+                  priority: 'high',
                   assigneeId: p1CollabId,
-                  dueDate: '',
+                  dueDate: addDays(2),
+                  quotedAmount: 1850,
+                  hoursLogged: 6,
+                  directCost: 200,
                   notes: []
                 }
               ]
             },
             {
               id: uid('row'),
-              name: 'Week 2 · Dependency: QA & Email Reports',
+              name: 'Week 2 · Waiting on Client Approval',
               tasks: [
                 {
                   id: uid('task'),
-                  title: 'Verify Gmail & Outlook status links',
-                  description: 'Confirm recipients pre-populate from project roles.',
+                  title: 'Q4 Ad Creative & Copy Refresh',
+                  description: '3 headline variants + landing hero mockup.',
                   column: 'inprogress',
-                  priority: 'high',
+                  priority: 'medium',
                   assigneeId: p1CollabId,
-                  dueDate: '',
+                  dueDate: addDays(4),
+                  quotedAmount: 950,
+                  hoursLogged: 3.5,
+                  directCost: 100,
                   notes: []
                 },
                 {
                   id: uid('task'),
-                  title: 'Run mobile portrait & landscape audit',
-                  description: 'Ensure zero horizontal overflow at 390x844 and 844x390.',
+                  title: 'Monthly Retainer Kickoff Workshop',
+                  description: 'Align stakeholders on deliverables and billing cadence.',
                   column: 'todo',
                   priority: 'critical',
                   assigneeId: p1OwnerId,
-                  dueDate: '',
+                  dueDate: addDays(6),
+                  quotedAmount: 3200,
+                  hoursLogged: 0,
+                  directCost: 0,
                   notes: []
                 }
               ]
@@ -2325,7 +2572,7 @@
         };
         const sample2 = {
           id: uid('proj'),
-          name: 'API Migration',
+          name: 'Website Refresh · Studio North',
           driveFileId: null,
           lastSyncedAt: null,
           participants: [
@@ -2334,16 +2581,19 @@
           rows: [
             {
               id: uid('row'),
-              name: 'Dependency: Auth Gateway',
+              name: 'Phase 1 · Design & Copy',
               tasks: [
                 {
                   id: uid('task'),
-                  title: 'Rotate staging service credentials',
-                  description: 'Zero secrets in client bundle.',
+                  title: 'Homepage Hero & Pricing Table',
+                  description: 'Mobile-first layout and updated service tiers.',
                   column: 'todo',
                   priority: 'medium',
                   assigneeId: p2OwnerId,
-                  dueDate: '',
+                  dueDate: addDays(5),
+                  quotedAmount: 1500,
+                  hoursLogged: 0,
+                  directCost: 0,
                   notes: []
                 }
               ]
@@ -2354,7 +2604,7 @@
         state.activeProjectId = sample1.id;
         saveState();
         render();
-        showToast('Loaded 2 sample projects (3 lanes).');
+        showToast('Loaded 2 SMB showcase projects (3 lanes).');
       });
 
       // --- Participants Modal ---
