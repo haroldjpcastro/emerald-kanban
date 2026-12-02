@@ -1608,11 +1608,21 @@
         return createDefaultState();
       }
 
-      function saveState() {
+      let autoSyncTimer = null;
+      function saveState(skipAutoSync) {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (err) {
           showToast('Local storage quota exceeded.');
+        }
+        if (!skipAutoSync && (isGasEnv || gisAccessToken)) {
+          const active = getActiveProject();
+          if (active) {
+            clearTimeout(autoSyncTimer);
+            autoSyncTimer = setTimeout(() => {
+              if (typeof syncProjectQuietly === 'function') syncProjectQuietly(active);
+            }, 1400);
+          }
         }
       }
 
@@ -2556,8 +2566,17 @@
                     try { localStorage.setItem(IDENTITY_KEY, activeUserEmail); } catch (_) {}
                     document.getElementById('localIdentityEmail').value = activeUserEmail;
                     document.getElementById('btnGoogleAuthLabel').textContent = activeUserEmail.split('@')[0];
+                    if (state.projects.length === 1 && state.projects[0].participants[0] && state.projects[0].participants[0].email === 'owner@example.com') {
+                      state.projects[0].participants[0].email = activeUserEmail;
+                      state.projects[0].participants[0].name = activeUserEmail.split('@')[0];
+                      saveState(true);
+                    }
                     render();
-                    showToast(`Signed in as ${activeUserEmail}`);
+                    showToast(`Signed in as ${activeUserEmail} — syncing Drive...`);
+                    autoLoadGisFromDrive().then(() => {
+                      const active = getActiveProject();
+                      if (active) syncProjectQuietly(active);
+                    });
                   }
                 });
               }
@@ -2599,7 +2618,129 @@
         showToast(activeUserEmail ? `Signed in as ${activeUserEmail}` : 'Switched to Local Owner mode.');
       });
 
-      // GAS Native Drive Sync
+      function setSyncPill(text, color) {
+        const txtEl = document.getElementById('syncStatusText');
+        const dotEl = document.getElementById('syncStatusDot');
+        if (txtEl) txtEl.textContent = text;
+        if (dotEl && color) dotEl.style.color = color;
+      }
+
+      function mergeDriveProjects(driveProjects) {
+        if (!Array.isArray(driveProjects) || driveProjects.length === 0) return 0;
+        let merged = 0;
+        driveProjects.forEach((dp) => {
+          if (!dp || !dp.id) return;
+          const idx = state.projects.findIndex((p) => p.id === dp.id);
+          if (idx === -1) {
+            state.projects.push(dp);
+            merged++;
+          } else {
+            const localTs = state.projects[idx].lastSyncedAt ? Date.parse(state.projects[idx].lastSyncedAt) : 0;
+            const driveTs = dp.lastSyncedAt ? Date.parse(dp.lastSyncedAt) : 0;
+            if (driveTs >= localTs) {
+              state.projects[idx] = dp;
+              merged++;
+            }
+          }
+        });
+        if (merged > 0) {
+          if (!state.activeProjectId && state.projects[0]) state.activeProjectId = state.projects[0].id;
+          saveState(true);
+          render();
+        }
+        return merged;
+      }
+
+      async function autoLoadGisFromDrive() {
+        if (!gisAccessToken) return;
+        try {
+          setSyncPill('Loading Drive...', 'var(--accent-teal)');
+          const q = encodeURIComponent("name contains 'EmeraldKanban_' and trashed = false");
+          const listRes = await fetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)', {
+            headers: { Authorization: 'Bearer ' + gisAccessToken }
+          });
+          const listData = await listRes.json();
+          if (listData && Array.isArray(listData.files) && listData.files.length > 0) {
+            const loaded = [];
+            for (const f of listData.files.slice(0, 12)) {
+              try {
+                const fileRes = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f.id) + '?alt=media', {
+                  headers: { Authorization: 'Bearer ' + gisAccessToken }
+                });
+                const proj = await fileRes.json();
+                if (proj && proj.id && Array.isArray(proj.rows)) {
+                  proj.driveFileId = f.id;
+                  loaded.push(proj);
+                }
+              } catch (_) {}
+            }
+            const count = mergeDriveProjects(loaded);
+            setSyncPill('Drive Synced', 'var(--emerald-bright)');
+            if (count > 0) showToast(`Synced ${count} project(s) from Google Drive.`);
+          } else {
+            setSyncPill('Drive Connected', 'var(--emerald-bright)');
+          }
+        } catch (_) {
+          setSyncPill('Drive Ready', 'var(--accent-amber)');
+        }
+      }
+
+      async function syncProjectQuietly(proj) {
+        if (!proj) return;
+        if (isGasEnv) {
+          setSyncPill('Syncing to Drive...', 'var(--accent-teal)');
+          google.script.run
+            .withSuccessHandler((res) => {
+              if (res && res.driveFileId) {
+                proj.driveFileId = res.driveFileId;
+                proj.lastSyncedAt = res.syncedAt;
+                saveState(true);
+                setSyncPill('Drive Synced', 'var(--emerald-bright)');
+              }
+            })
+            .withFailureHandler(() => setSyncPill('Sync Retry Needed', 'var(--accent-rose)'))
+            .syncProjectToDrive(JSON.stringify(proj));
+          return;
+        }
+        if (gisAccessToken) {
+          setSyncPill('Syncing to Drive...', 'var(--accent-teal)');
+          try {
+            const metadata = { name: `EmeraldKanban_${proj.id}.json`, mimeType: 'application/json' };
+            const form = new FormData();
+            form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+            form.append('file', new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' }));
+            const url = proj.driveFileId
+              ? 'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(proj.driveFileId) + '?uploadType=multipart'
+              : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+            const method = proj.driveFileId ? 'PATCH' : 'POST';
+            const res = await fetch(url, {
+              method,
+              headers: { Authorization: 'Bearer ' + gisAccessToken },
+              body: form
+            });
+            const data = await res.json();
+            if (data.id) {
+              proj.driveFileId = data.id;
+              proj.lastSyncedAt = new Date().toISOString();
+              for (const pt of proj.participants) {
+                const email = (pt.email || '').trim().toLowerCase();
+                if (!email || email.includes('@example.com') || email === activeUserEmail) continue;
+                fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(data.id) + '/permissions?sendNotificationEmail=false', {
+                  method: 'POST',
+                  headers: { Authorization: 'Bearer ' + gisAccessToken, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email })
+                }).catch(() => {});
+              }
+              saveState(true);
+              setSyncPill('Drive Synced', 'var(--emerald-bright)');
+            }
+          } catch (_) {
+            setSyncPill('Sync Retry Needed', 'var(--accent-rose)');
+          }
+        }
+      }
+
+      // GAS Native Drive Sync (auto-loads on startup + auto-syncs on edits)
       if (isGasEnv) {
         google.script.run.withSuccessHandler((info) => {
           if (info && info.email && !activeUserEmail) {
@@ -2608,10 +2749,19 @@
             if (state.projects.length === 1 && state.projects[0].participants[0] && state.projects[0].participants[0].email === 'owner@example.com') {
               state.projects[0].participants[0].email = activeUserEmail;
               state.projects[0].participants[0].name = activeUserEmail.split('@')[0];
-              saveState();
+              saveState(true);
             }
             render();
           }
+          setSyncPill('Loading Drive...', 'var(--accent-teal)');
+          google.script.run
+            .withSuccessHandler((projects) => {
+              const count = mergeDriveProjects(projects);
+              setSyncPill('Drive Synced', 'var(--emerald-bright)');
+              if (count > 0) showToast(`Auto-loaded ${count} project(s) from Drive.`);
+            })
+            .withFailureHandler(() => setSyncPill('Drive Ready', 'var(--accent-amber)'))
+            .loadProjectsFromDrive();
         }).getActiveUserInfo();
       }
 
