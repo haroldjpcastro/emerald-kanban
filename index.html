@@ -2262,11 +2262,11 @@
         const su = document.getElementById('emailSubjectInput').value;
         const body = document.getElementById('emailBodyInput').value;
         document.getElementById('btnOpenGmail').href =
-          `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(su)}&body=${encodeURIComponent(body)}`;
+          'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(to) + '&su=' + encodeURIComponent(su) + '&body=' + encodeURIComponent(body);
         document.getElementById('btnOpenOutlook').href =
-          `https://outlook.live.com/mail/0/deeplink/compose?to=${encodeURIComponent(to)}&subject=${encodeURIComponent(su)}&body=${encodeURIComponent(body)}`;
+          'https://outlook.live.com/mail/0/deeplink/compose?to=' + encodeURIComponent(to) + '&subject=' + encodeURIComponent(su) + '&body=' + encodeURIComponent(body);
         document.getElementById('btnOpenNativeMail').href =
-          `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(su)}&body=${encodeURIComponent(body)}`;
+          'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(su) + '&body=' + encodeURIComponent(body);
       }
 
       function populateEmailModal() {
@@ -2441,8 +2441,8 @@
           form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
           form.append('file', new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' }));
           const url = proj.driveFileId
-            ? `https://www.googleapis.com/upload/drive/v3/files/${proj.driveFileId}?uploadType=multipart`
-            : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
+            ? 'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(proj.driveFileId) + '?uploadType=multipart'
+            : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
           const method = proj.driveFileId ? 'PATCH' : 'POST';
           const res = await fetch(url, {
             method,
@@ -2457,7 +2457,7 @@
             for (const pt of proj.participants) {
               const email = (pt.email || '').trim().toLowerCase();
               if (!email || email.includes('@example.com') || email === activeUserEmail) continue;
-              fetch(`https://www.googleapis.com/drive/v3/files/${data.id}/permissions?sendNotificationEmail=false`, {
+              fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(data.id) + '/permissions?sendNotificationEmail=false', {
                 method: 'POST',
                 headers: {
                   Authorization: 'Bearer ' + gisAccessToken,
