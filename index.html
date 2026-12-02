@@ -1980,7 +1980,7 @@
                 card.dataset.rowId = row.id;
 
                 const assignee = activeProj.participants.find((p) => p.id === task.assigneeId);
-                const quotedTag = Number(task.quotedAmount) > 0 ? `$${Number(task.quotedAmount).toLocaleString()} ` : '';
+                const quotedTag = Number(task.quotedAmount) > 0 ? '$' + Number(task.quotedAmount).toLocaleString() + ' ' : '';
                 card.innerHTML = `
                   <div class="task-top">
                     <div class="task-title">${escapeHtml(task.title)}</div>
@@ -2340,8 +2340,8 @@
           `Item: ${title}${row ? ' (' + row.name + ')' : ''}`,
           `Stage: ${col ? col.label : colId}`
         ];
-        if (due) lines.push(`Target Date: ${due}`);
-        if (quoted > 0) lines.push(`Quoted Value: $${quoted.toLocaleString()}`);
+        if (due) lines.push('Target Date: ' + due);
+        if (quoted > 0) lines.push('Quoted Value: $' + quoted.toLocaleString());
         navigator.clipboard.writeText(lines.join('\n')).then(() => showToast('Client-safe update copied.'));
       });
 
@@ -2793,7 +2793,7 @@
         document.getElementById('gasSyncSection').style.display = isGasEnv ? 'grid' : 'none';
         document.getElementById('staticSyncSection').style.display = isGasEnv ? 'none' : 'grid';
         const statusMsg = activeUserEmail
-          ? `Signed in as <strong>${escapeHtml(activeUserEmail)}</strong>. Projects load automatically from your Google Drive and sync in the background.`
+          ? 'Signed in as <strong>' + escapeHtml(activeUserEmail) + '</strong>. Projects load automatically from your Google Drive and sync in the background.'
           : 'Currently in <strong>Local Owner</strong> mode (<code>localStorage</code>). Click <strong>Sign in with Google</strong> in the topbar to enable automatic Google Drive sync.';
         document.getElementById(isGasEnv ? 'gasSyncStatusCallout' : 'staticSyncStatusCallout').innerHTML = statusMsg;
         openModal('authModal');
