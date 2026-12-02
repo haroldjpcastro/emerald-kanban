@@ -265,6 +265,20 @@
       border-color: rgba(110, 231, 183, 0.55);
     }
 
+    .btn-active-mode {
+      background: var(--emerald-soft);
+      color: var(--text-secondary);
+      border-color: var(--emerald-bright);
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.28), var(--specular-edge);
+    }
+
+    #btnGoogleAuthLabel {
+      max-width: 195px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     .btn-danger {
       color: var(--accent-rose);
       border-color: rgba(244, 63, 94, 0.25);
@@ -1684,12 +1698,16 @@
         const budget = getBudgetMetrics();
         const ownerMode = isOwner(activeProj);
 
-        // Topbar identity
-        document.getElementById('activeUserLabel').textContent = activeUserEmail || 'Local Owner';
+        // Topbar identity & active mode highlight
+        const isCloudMode = Boolean(activeUserEmail);
+        document.getElementById('activeUserLabel').textContent = 'Local Owner';
+        document.getElementById('btnGoogleAuthLabel').textContent = isCloudMode ? activeUserEmail : 'Sign in with Google';
+        document.getElementById('btnRoleSimulator').classList.toggle('btn-active-mode', !isCloudMode);
+        document.getElementById('btnGoogleAuth').classList.toggle('btn-active-mode', isCloudMode);
         document.getElementById('syncStatusText').textContent =
-          (activeProj && activeProj.driveFileId) ? 'Drive Linked' : 'Local Storage';
+          (activeProj && activeProj.driveFileId) ? 'Drive Synced' : (isCloudMode ? 'Cloud Active' : 'Local Storage');
         document.getElementById('syncStatusDot').style.color =
-          (activeProj && activeProj.driveFileId) ? 'var(--emerald-bright)' : 'var(--accent-amber)';
+          (activeProj && activeProj.driveFileId) || isCloudMode ? 'var(--emerald-bright)' : 'var(--accent-amber)';
 
         // Telemetry (responsive to visible projects)
         const visibleRowsCount = visibleProjects.reduce((acc, p) => acc + p.rows.length, 0);
@@ -2133,10 +2151,12 @@
         activePromptHandler = null;
       });
 
-      function openConfirmDialog({ title, message, confirmLabel, onConfirm }) {
+      function openConfirmDialog({ title, message, confirmLabel, confirmClass, onConfirm }) {
         document.getElementById('confirmModalTitle').textContent = title || 'Confirm';
         document.getElementById('confirmModalMessage').textContent = message || 'Are you sure?';
-        document.getElementById('confirmModalBtn').textContent = confirmLabel || 'Confirm';
+        const btn = document.getElementById('confirmModalBtn');
+        btn.textContent = confirmLabel || 'Confirm';
+        btn.className = 'btn btn-sm ' + (confirmClass || 'btn-danger');
         activeConfirmHandler = onConfirm;
         openModal('confirmModal');
       }
@@ -2565,7 +2585,7 @@
                     activeUserEmail = u.email.toLowerCase();
                     try { localStorage.setItem(IDENTITY_KEY, activeUserEmail); } catch (_) {}
                     document.getElementById('localIdentityEmail').value = activeUserEmail;
-                    document.getElementById('btnGoogleAuthLabel').textContent = activeUserEmail.split('@')[0];
+                    document.getElementById('btnGoogleAuthLabel').textContent = activeUserEmail;
                     if (state.projects.length === 1 && state.projects[0].participants[0] && state.projects[0].participants[0].email === 'owner@example.com') {
                       state.projects[0].participants[0].email = activeUserEmail;
                       state.projects[0].participants[0].name = activeUserEmail.split('@')[0];
@@ -2596,19 +2616,71 @@
         }
       }
 
+      function switchToCloudMode() {
+        if (isGasEnv) {
+          setSyncPill('Connecting Drive...', 'var(--accent-teal)');
+          google.script.run.withSuccessHandler((info) => {
+            if (info && info.email) {
+              activeUserEmail = info.email.toLowerCase();
+              try { localStorage.setItem(IDENTITY_KEY, activeUserEmail); } catch (_) {}
+              render();
+              setSyncPill('Loading Drive...', 'var(--accent-teal)');
+              google.script.run
+                .withSuccessHandler((projects) => {
+                  const count = mergeDriveProjects(projects);
+                  setSyncPill('Drive Synced', 'var(--emerald-bright)');
+                  showToast(count > 0 ? `Signed in as ${activeUserEmail} · synced ${count} project(s).` : `Signed in as ${activeUserEmail} · Drive ready.`);
+                })
+                .withFailureHandler(() => setSyncPill('Drive Ready', 'var(--accent-amber)'))
+                .loadProjectsFromDrive();
+            } else {
+              openAuthModal();
+            }
+          }).getActiveUserInfo();
+          return;
+        }
+        let storedId = DEFAULT_OAUTH_CLIENT_ID;
+        try { storedId = localStorage.getItem(OAUTH_CLIENT_KEY) || DEFAULT_OAUTH_CLIENT_ID; } catch (_) {}
+        launchGisSignIn(storedId);
+      }
+
       document.getElementById('btnGoogleAuth').addEventListener('click', () => {
+        if (!activeUserEmail) {
+          openConfirmDialog({
+            title: 'Switch to Google Cloud Sync?',
+            message: 'Signing in with Google will automatically load your existing projects from Google Drive and sync future changes in the background.',
+            confirmLabel: 'Continue',
+            confirmClass: 'btn-primary',
+            onConfirm: switchToCloudMode
+          });
+          return;
+        }
         if (!isGasEnv && !gisAccessToken) {
-          let storedId = DEFAULT_OAUTH_CLIENT_ID;
-          try { storedId = localStorage.getItem(OAUTH_CLIENT_KEY) || DEFAULT_OAUTH_CLIENT_ID; } catch (_) {}
-          if (storedId) {
-            launchGisSignIn(storedId);
-            return;
-          }
+          switchToCloudMode();
+          return;
         }
         openAuthModal();
       });
 
-      document.getElementById('btnRoleSimulator').addEventListener('click', openAuthModal);
+      document.getElementById('btnRoleSimulator').addEventListener('click', () => {
+        if (activeUserEmail) {
+          openConfirmDialog({
+            title: 'Switch to Local Owner Mode?',
+            message: 'Your changes will be saved only in this browser (localStorage) without Google Drive cloud sync, and all local project tabs will be visible with full Owner access.',
+            confirmLabel: 'Continue',
+            confirmClass: 'btn-primary',
+            onConfirm: () => {
+              activeUserEmail = '';
+              gisAccessToken = null;
+              try { localStorage.setItem(IDENTITY_KEY, ''); } catch (_) {}
+              render();
+              showToast('Switched to Local Owner mode.');
+            }
+          });
+          return;
+        }
+        openAuthModal();
+      });
 
       document.getElementById('btnApplyIdentity').addEventListener('click', () => {
         activeUserEmail = document.getElementById('localIdentityEmail').value.trim().toLowerCase();
