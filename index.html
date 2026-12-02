@@ -1399,6 +1399,7 @@
       const STORAGE_KEY = 'emerald_kanban_v1';
       const IDENTITY_KEY = 'emerald_kanban_identity';
       const OAUTH_CLIENT_KEY = 'emerald_kanban_oauth_client_id';
+      const DEFAULT_OAUTH_CLIENT_ID = '423304464479-6j2et328vqca33rloifpse7sssrh520s.apps.googleusercontent.com';
       const TOTAL_ROW_BUDGET = 24;
       const MAX_PROJECTS_CAP = 8;
       const COLUMNS = [
@@ -2285,19 +2286,78 @@
       });
 
       // --- Google Sign-In & Drive Sync ---
-      document.getElementById('btnGoogleAuth').addEventListener('click', () => {
+      function openAuthModal() {
         document.getElementById('localIdentityEmail').value = activeUserEmail;
         try {
-          document.getElementById('oauthClientIdInput').value = localStorage.getItem(OAUTH_CLIENT_KEY) || '';
-        } catch (_) {}
+          document.getElementById('oauthClientIdInput').value =
+            localStorage.getItem(OAUTH_CLIENT_KEY) || DEFAULT_OAUTH_CLIENT_ID;
+        } catch (_) {
+          document.getElementById('oauthClientIdInput').value = DEFAULT_OAUTH_CLIENT_ID;
+        }
         document.getElementById('gasSyncSection').style.display = isGasEnv ? 'grid' : 'none';
         document.getElementById('staticSyncSection').style.display = isGasEnv ? 'none' : 'grid';
         openModal('authModal');
+      }
+
+      function launchGisSignIn(clientId) {
+        const effectiveId = (clientId || DEFAULT_OAUTH_CLIENT_ID).trim();
+        if (!effectiveId) {
+          openAuthModal();
+          showToast('Enter your Google OAuth 2.0 Client ID first.');
+          return;
+        }
+        try { localStorage.setItem(OAUTH_CLIENT_KEY, effectiveId); } catch (_) {}
+
+        const startTokenFlow = () => {
+          const tokenClient = google.accounts.oauth2.initTokenClient({
+            client_id: effectiveId,
+            scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
+            callback: (resp) => {
+              if (resp && resp.access_token) {
+                gisAccessToken = resp.access_token;
+                document.getElementById('btnGisSyncNow').disabled = false;
+                fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                  headers: { Authorization: 'Bearer ' + gisAccessToken }
+                }).then((r) => r.json()).then((u) => {
+                  if (u && u.email) {
+                    activeUserEmail = u.email.toLowerCase();
+                    try { localStorage.setItem(IDENTITY_KEY, activeUserEmail); } catch (_) {}
+                    document.getElementById('localIdentityEmail').value = activeUserEmail;
+                    document.getElementById('btnGoogleAuthLabel').textContent = activeUserEmail.split('@')[0];
+                    render();
+                    showToast(`Signed in as ${activeUserEmail}`);
+                  }
+                });
+              }
+            }
+          });
+          tokenClient.requestAccessToken();
+        };
+
+        if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
+          startTokenFlow();
+        } else {
+          const script = document.createElement('script');
+          script.src = 'https://accounts.google.com/gsi/client';
+          script.onload = startTokenFlow;
+          script.onerror = () => showToast('Failed to load Google Sign-In script.');
+          document.head.appendChild(script);
+        }
+      }
+
+      document.getElementById('btnGoogleAuth').addEventListener('click', () => {
+        if (!isGasEnv && !gisAccessToken) {
+          let storedId = DEFAULT_OAUTH_CLIENT_ID;
+          try { storedId = localStorage.getItem(OAUTH_CLIENT_KEY) || DEFAULT_OAUTH_CLIENT_ID; } catch (_) {}
+          if (storedId) {
+            launchGisSignIn(storedId);
+            return;
+          }
+        }
+        openAuthModal();
       });
 
-      document.getElementById('btnRoleSimulator').addEventListener('click', () => {
-        document.getElementById('btnGoogleAuth').click();
-      });
+      document.getElementById('btnRoleSimulator').addEventListener('click', openAuthModal);
 
       document.getElementById('btnApplyIdentity').addEventListener('click', () => {
         activeUserEmail = document.getElementById('localIdentityEmail').value.trim().toLowerCase();
@@ -2359,37 +2419,7 @@
       // Static Hosting (GitHub Pages) GIS OAuth2 Drive Sync
       document.getElementById('btnGisConnect').addEventListener('click', () => {
         const clientId = document.getElementById('oauthClientIdInput').value.trim();
-        if (!clientId) {
-          showToast('Enter your Google OAuth 2.0 Client ID first.');
-          return;
-        }
-        try { localStorage.setItem(OAUTH_CLIENT_KEY, clientId); } catch (_) {}
-        const script = document.createElement('script');
-        script.src = 'https://accounts.google.com/gsi/client';
-        script.onload = () => {
-          const tokenClient = google.accounts.oauth2.initTokenClient({
-            client_id: clientId,
-            scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
-            callback: (resp) => {
-              if (resp && resp.access_token) {
-                gisAccessToken = resp.access_token;
-                document.getElementById('btnGisSyncNow').disabled = false;
-                fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                  headers: { Authorization: 'Bearer ' + gisAccessToken }
-                }).then((r) => r.json()).then((u) => {
-                  if (u && u.email) {
-                    activeUserEmail = u.email.toLowerCase();
-                    document.getElementById('localIdentityEmail').value = activeUserEmail;
-                    render();
-                    showToast(`Connected Google Drive as ${activeUserEmail}`);
-                  }
-                });
-              }
-            }
-          });
-          tokenClient.requestAccessToken();
-        };
-        document.head.appendChild(script);
+        launchGisSignIn(clientId);
       });
 
       document.getElementById('btnGisSyncNow').addEventListener('click', async () => {
@@ -2414,9 +2444,24 @@
           if (data.id) {
             proj.driveFileId = data.id;
             proj.lastSyncedAt = new Date().toISOString();
+            // Share with real participant emails
+            for (const pt of proj.participants) {
+              const email = (pt.email || '').trim().toLowerCase();
+              if (!email || email.includes('@example.com') || email === activeUserEmail) continue;
+              fetch(`https://www.googleapis.com/drive/v3/files/${data.id}/permissions?sendNotificationEmail=false`, {
+                method: 'POST',
+                headers: {
+                  Authorization: 'Bearer ' + gisAccessToken,
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email })
+              }).catch(() => {});
+            }
             saveState();
             render();
             showToast('Project synced to Google Drive.');
+          } else if (data.error) {
+            showToast('Drive error: ' + (data.error.message || 'Upload failed'));
           }
         } catch (err) {
           showToast('Drive upload error: ' + err.message);
