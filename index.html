@@ -1389,6 +1389,49 @@
     </div>
   </div>
 
+  <!-- Prompt Modal (GAS-safe replacement for window.prompt) -->
+  <div class="modal-backdrop" id="promptModal" role="dialog" aria-modal="true" aria-labelledby="promptModalTitle">
+    <div class="glass-card modal-panel" style="max-width:440px;">
+      <div class="modal-header">
+        <h2 class="modal-title" id="promptModalTitle">Enter Name</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="promptModal">Close</button>
+      </div>
+      <form id="promptForm" class="form-grid">
+        <div>
+          <label class="field-label" id="promptModalLabel" for="promptModalInput">Name</label>
+          <input type="text" id="promptModalInput" maxlength="100">
+        </div>
+        <div class="modal-footer">
+          <span></span>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-sm" data-close-modal="promptModal">Cancel</button>
+            <button type="submit" class="btn btn-sm btn-primary" id="promptModalSubmit">Confirm</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirm Modal (GAS-safe replacement for window.confirm) -->
+  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="glass-card modal-panel" style="max-width:420px;">
+      <div class="modal-header">
+        <h2 class="modal-title" id="confirmModalTitle">Confirm Action</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="confirmModal">Close</button>
+      </div>
+      <div class="form-grid">
+        <p id="confirmModalMessage" style="margin:0; font-size:13px; color:var(--text-muted);"></p>
+        <div class="modal-footer">
+          <span></span>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-sm" data-close-modal="confirmModal">Cancel</button>
+            <button type="button" class="btn btn-sm btn-danger" id="confirmModalBtn">Delete</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
@@ -1752,12 +1795,16 @@
           titleBtn.textContent = row.name;
           titleBtn.title = ownerMode ? 'Click to rename row' : 'Owner only';
           titleBtn.addEventListener('click', () => {
-            const nextName = prompt('Rename Kanban Row (e.g., Week 2, Dependency API):', row.name);
-            if (nextName !== null) {
-              row.name = nextName.trim() || row.name;
-              saveState();
-              render();
-            }
+            openPromptDialog({
+              title: 'Rename Kanban Row',
+              label: 'Row Name (e.g., Week 2, Dependency API)',
+              defaultValue: row.name,
+              onConfirm: (nextName) => {
+                row.name = nextName.trim() || row.name;
+                saveState();
+                render();
+              }
+            });
           });
 
           const countPill = document.createElement('span');
@@ -1781,11 +1828,17 @@
               delRowBtn.className = 'btn btn-sm btn-danger';
               delRowBtn.textContent = 'Remove Row';
               delRowBtn.addEventListener('click', () => {
-                if (!confirm(`Delete row "${row.name}" and its ${row.tasks.length} task(s)?`)) return;
-                activeProj.rows = activeProj.rows.filter((r) => r.id !== row.id);
-                saveState();
-                render();
-                showToast('Kanban row removed.');
+                openConfirmDialog({
+                  title: 'Remove Kanban Row',
+                  message: `Delete row "${row.name}" and its ${row.tasks.length} task(s)?`,
+                  confirmLabel: 'Remove Row',
+                  onConfirm: () => {
+                    activeProj.rows = activeProj.rows.filter((r) => r.id !== row.id);
+                    saveState();
+                    render();
+                    showToast('Kanban row removed.');
+                  }
+                });
               });
               right.appendChild(delRowBtn);
             }
@@ -2038,6 +2091,42 @@
         }
       });
 
+      // --- GAS-safe Prompt & Confirm Modals ---
+      let activePromptHandler = null;
+      let activeConfirmHandler = null;
+
+      function openPromptDialog({ title, label, defaultValue, onConfirm }) {
+        document.getElementById('promptModalTitle').textContent = title || 'Enter Value';
+        document.getElementById('promptModalLabel').textContent = label || 'Name';
+        const input = document.getElementById('promptModalInput');
+        input.value = defaultValue || '';
+        activePromptHandler = onConfirm;
+        openModal('promptModal');
+        setTimeout(() => { input.focus(); input.select(); }, 40);
+      }
+
+      document.getElementById('promptForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = document.getElementById('promptModalInput').value;
+        closeModal('promptModal');
+        if (activePromptHandler) activePromptHandler(val);
+        activePromptHandler = null;
+      });
+
+      function openConfirmDialog({ title, message, confirmLabel, onConfirm }) {
+        document.getElementById('confirmModalTitle').textContent = title || 'Confirm';
+        document.getElementById('confirmModalMessage').textContent = message || 'Are you sure?';
+        document.getElementById('confirmModalBtn').textContent = confirmLabel || 'Confirm';
+        activeConfirmHandler = onConfirm;
+        openModal('confirmModal');
+      }
+
+      document.getElementById('confirmModalBtn').addEventListener('click', () => {
+        closeModal('confirmModal');
+        if (activeConfirmHandler) activeConfirmHandler();
+        activeConfirmHandler = null;
+      });
+
       // --- Project Actions ---
       document.getElementById('btnNewProject').addEventListener('click', () => {
         const budget = getBudgetMetrics();
@@ -2046,34 +2135,43 @@
           return;
         }
         const defaultName = `Project ${state.projects.length + 1}`;
-        const name = prompt('Optional Project Name (leave blank for default):', defaultName);
-        if (name === null) return;
-        const newProj = {
-          id: uid('proj'),
-          name: name.trim() || defaultName,
-          driveFileId: null,
-          lastSyncedAt: null,
-          participants: activeUserEmail
-            ? [{ id: uid('part'), name: activeUserEmail.split('@')[0], email: activeUserEmail, role: 'owner' }]
-            : [{ id: uid('part'), name: 'Project Owner', email: 'owner@example.com', role: 'owner' }],
-          rows: [{ id: uid('row'), name: 'Row 1 · Initial Sprint', tasks: [] }]
-        };
-        state.projects.push(newProj);
-        state.activeProjectId = newProj.id;
-        saveState();
-        render();
-        showToast(`Created "${newProj.name}".`);
+        openPromptDialog({
+          title: 'Create New Project',
+          label: 'Optional Project Name (leave blank for default)',
+          defaultValue: defaultName,
+          onConfirm: (name) => {
+            const newProj = {
+              id: uid('proj'),
+              name: name.trim() || defaultName,
+              driveFileId: null,
+              lastSyncedAt: null,
+              participants: activeUserEmail
+                ? [{ id: uid('part'), name: activeUserEmail.split('@')[0], email: activeUserEmail, role: 'owner' }]
+                : [{ id: uid('part'), name: 'Project Owner', email: 'owner@example.com', role: 'owner' }],
+              rows: [{ id: uid('row'), name: 'Row 1 · Initial Sprint', tasks: [] }]
+            };
+            state.projects.push(newProj);
+            state.activeProjectId = newProj.id;
+            saveState();
+            render();
+            showToast(`Created "${newProj.name}".`);
+          }
+        });
       });
 
       document.getElementById('btnRenameProject').addEventListener('click', () => {
         const proj = getActiveProject();
         if (!proj || !isOwner(proj)) return;
-        const next = prompt('Rename Project Tab:', proj.name);
-        if (next !== null) {
-          proj.name = next.trim() || proj.name;
-          saveState();
-          render();
-        }
+        openPromptDialog({
+          title: 'Rename Project Tab',
+          label: 'Project Name',
+          defaultValue: proj.name,
+          onConfirm: (next) => {
+            proj.name = next.trim() || proj.name;
+            saveState();
+            render();
+          }
+        });
       });
 
       document.getElementById('btnAddRow').addEventListener('click', () => {
@@ -2085,23 +2183,34 @@
           return;
         }
         const defaultName = `Row ${proj.rows.length + 1}`;
-        const name = prompt('Optional Row Name (e.g., Week 2, Dependency XYZ):', defaultName);
-        if (name === null) return;
-        proj.rows.push({ id: uid('row'), name: name.trim() || defaultName, tasks: [] });
-        saveState();
-        render();
-        showToast('Added Kanban row.');
+        openPromptDialog({
+          title: 'Add Kanban Row',
+          label: 'Optional Row Name (e.g., Week 2, Dependency XYZ)',
+          defaultValue: defaultName,
+          onConfirm: (name) => {
+            proj.rows.push({ id: uid('row'), name: name.trim() || defaultName, tasks: [] });
+            saveState();
+            render();
+            showToast('Added Kanban row.');
+          }
+        });
       });
 
       document.getElementById('btnDeleteProject').addEventListener('click', () => {
         const proj = getActiveProject();
         if (!proj || !isOwner(proj) || state.projects.length <= 1) return;
-        if (!confirm(`Delete project tab "${proj.name}"?`)) return;
-        state.projects = state.projects.filter((p) => p.id !== proj.id);
-        state.activeProjectId = state.projects[0].id;
-        saveState();
-        render();
-        showToast('Project deleted.');
+        openConfirmDialog({
+          title: 'Delete Project Tab',
+          message: `Delete project tab "${proj.name}" and all its rows?`,
+          confirmLabel: 'Delete Tab',
+          onConfirm: () => {
+            state.projects = state.projects.filter((p) => p.id !== proj.id);
+            state.activeProjectId = state.projects[0].id;
+            saveState();
+            render();
+            showToast('Project deleted.');
+          }
+        });
       });
 
       // --- Participants Modal ---
@@ -2382,6 +2491,11 @@
           if (info && info.email && !activeUserEmail) {
             activeUserEmail = info.email.toLowerCase();
             document.getElementById('btnGoogleAuthLabel').textContent = info.email.split('@')[0];
+            if (state.projects.length === 1 && state.projects[0].participants[0] && state.projects[0].participants[0].email === 'owner@example.com') {
+              state.projects[0].participants[0].email = activeUserEmail;
+              state.projects[0].participants[0].name = activeUserEmail.split('@')[0];
+              saveState();
+            }
             render();
           }
         }).getActiveUserInfo();
