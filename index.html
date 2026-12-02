@@ -1395,37 +1395,22 @@
         </div>
 
         <div id="gasSyncSection" style="display:none;" class="form-grid">
-          <div class="info-callout">
-            Running inside <strong>Google Apps Script</strong>. Native Google Drive sync uses your signed-in Google session directly.
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm btn-primary" id="btnGasLoadDrive">Load My Projects from Drive</button>
-            <button type="button" class="btn btn-sm" id="btnGasSyncCurrent">Sync Current Project to Drive</button>
+          <div class="info-callout" id="gasSyncStatusCallout">
+            Running inside <strong>Google Apps Script</strong>. Projects load automatically from your Google Drive on startup and sync in the background.
           </div>
         </div>
 
         <div id="staticSyncSection" class="form-grid">
-          <div>
-            <label class="field-label" for="oauthClientIdInput">Optional Google OAuth 2.0 Client ID (for Drive API on Static Hosting)</label>
-            <input type="text" id="oauthClientIdInput" placeholder="e.g., 1234567890-abc.apps.googleusercontent.com">
+          <div class="info-callout" id="staticSyncStatusCallout">
+            When signed in with Google, your projects load automatically from Google Drive and sync in the background.
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm btn-primary" id="btnGisConnect">Connect Google Drive (OAuth)</button>
-            <button type="button" class="btn btn-sm" id="btnGisSyncNow" disabled>Sync Current Project</button>
-          </div>
-        </div>
-
-        <hr style="border:none; border-top:1px solid var(--glass-border); width:100%; margin:4px 0;">
-
-        <div>
-          <label class="field-label" for="localIdentityEmail">Active User Identity (Filters Visible Tabs &amp; Enforces Role)</label>
-          <div style="display:flex; gap:8px;">
-            <input type="email" id="localIdentityEmail" placeholder="you@company.com (leave blank for Local Owner mode)">
-            <button type="button" class="btn btn-sm btn-primary" id="btnApplyIdentity">Apply</button>
-          </div>
-          <p style="font-size:11px; color:var(--text-muted); margin:6px 0 0;">
-            When an email is active, only tabs where that email is an Owner or Collaborator are shown, and permissions automatically lock to that role.
-          </p>
+          <details style="background:var(--bg-subcard); border:1px solid var(--glass-border); border-radius:10px; padding:8px 10px;">
+            <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--text-secondary);">Advanced: Custom OAuth Client ID (Self-Hosting)</summary>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <input type="text" id="oauthClientIdInput" placeholder="1234567890-abc.apps.googleusercontent.com">
+              <button type="button" class="btn btn-sm btn-primary" id="btnGisConnect">Connect</button>
+            </div>
+          </details>
         </div>
 
         <hr style="border:none; border-top:1px solid var(--glass-border); width:100%; margin:4px 0;">
@@ -2799,7 +2784,6 @@
 
       // --- Google Sign-In & Drive Sync ---
       function openAuthModal() {
-        document.getElementById('localIdentityEmail').value = activeUserEmail;
         try {
           document.getElementById('oauthClientIdInput').value =
             localStorage.getItem(OAUTH_CLIENT_KEY) || DEFAULT_OAUTH_CLIENT_ID;
@@ -2808,6 +2792,10 @@
         }
         document.getElementById('gasSyncSection').style.display = isGasEnv ? 'grid' : 'none';
         document.getElementById('staticSyncSection').style.display = isGasEnv ? 'none' : 'grid';
+        const statusMsg = activeUserEmail
+          ? `Signed in as <strong>${escapeHtml(activeUserEmail)}</strong>. Projects load automatically from your Google Drive and sync in the background.`
+          : 'Currently in <strong>Local Owner</strong> mode (<code>localStorage</code>). Click <strong>Sign in with Google</strong> in the topbar to enable automatic Google Drive sync.';
+        document.getElementById(isGasEnv ? 'gasSyncStatusCallout' : 'staticSyncStatusCallout').innerHTML = statusMsg;
         openModal('authModal');
       }
 
@@ -2827,14 +2815,12 @@
             callback: (resp) => {
               if (resp && resp.access_token) {
                 gisAccessToken = resp.access_token;
-                document.getElementById('btnGisSyncNow').disabled = false;
                 fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
                   headers: { Authorization: 'Bearer ' + gisAccessToken }
                 }).then((r) => r.json()).then((u) => {
                   if (u && u.email) {
                     activeUserEmail = u.email.toLowerCase();
                     try { localStorage.setItem(IDENTITY_KEY, activeUserEmail); } catch (_) {}
-                    document.getElementById('localIdentityEmail').value = activeUserEmail;
                     document.getElementById('btnGoogleAuthLabel').textContent = activeUserEmail;
                     if (state.projects.length === 1 && state.projects[0].participants[0] && state.projects[0].participants[0].email === 'owner@example.com') {
                       state.projects[0].participants[0].email = activeUserEmail;
@@ -2930,14 +2916,6 @@
           return;
         }
         openAuthModal();
-      });
-
-      document.getElementById('btnApplyIdentity').addEventListener('click', () => {
-        activeUserEmail = document.getElementById('localIdentityEmail').value.trim().toLowerCase();
-        try { localStorage.setItem(IDENTITY_KEY, activeUserEmail); } catch (_) {}
-        closeModal('authModal');
-        render();
-        showToast(activeUserEmail ? `Signed in as ${activeUserEmail}` : 'Switched to Local Owner mode.');
       });
 
       function setSyncPill(text, color) {
@@ -3087,94 +3065,11 @@
         }).getActiveUserInfo();
       }
 
-      document.getElementById('btnGasSyncCurrent').addEventListener('click', () => {
-        const proj = getActiveProject();
-        if (!proj || !isGasEnv) return;
-        showToast('Syncing project to Google Drive...');
-        google.script.run
-          .withSuccessHandler((res) => {
-            if (res && res.driveFileId) {
-              proj.driveFileId = res.driveFileId;
-              proj.lastSyncedAt = res.syncedAt;
-              saveState();
-              render();
-              showToast('Synced to Google Drive & shared with team.');
-            }
-          })
-          .withFailureHandler((err) => showToast('Drive sync failed: ' + err.message))
-          .syncProjectToDrive(JSON.stringify(proj));
-      });
-
-      document.getElementById('btnGasLoadDrive').addEventListener('click', () => {
-        if (!isGasEnv) return;
-        showToast('Loading projects from Google Drive...');
-        google.script.run
-          .withSuccessHandler((projects) => {
-            if (Array.isArray(projects) && projects.length > 0) {
-              state.projects = projects;
-              state.activeProjectId = projects[0].id;
-              saveState();
-              render();
-              closeModal('authModal');
-              showToast(`Loaded ${projects.length} project(s) from Drive.`);
-            } else {
-              showToast('No EmeraldKanban project files found in Drive.');
-            }
-          })
-          .withFailureHandler((err) => showToast('Load failed: ' + err.message))
-          .loadProjectsFromDrive();
-      });
-
-      // Static Hosting (GitHub Pages) GIS OAuth2 Drive Sync
+      // Static Hosting (GitHub Pages) GIS OAuth2 Custom Client Connect
       document.getElementById('btnGisConnect').addEventListener('click', () => {
         const clientId = document.getElementById('oauthClientIdInput').value.trim();
+        closeModal('authModal');
         launchGisSignIn(clientId);
-      });
-
-      document.getElementById('btnGisSyncNow').addEventListener('click', async () => {
-        const proj = getActiveProject();
-        if (!proj || !gisAccessToken) return;
-        showToast('Uploading project to Google Drive...');
-        try {
-          const metadata = { name: `EmeraldKanban_${proj.id}.json`, mimeType: 'application/json' };
-          const form = new FormData();
-          form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-          form.append('file', new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' }));
-          const url = proj.driveFileId
-            ? 'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(proj.driveFileId) + '?uploadType=multipart'
-            : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
-          const method = proj.driveFileId ? 'PATCH' : 'POST';
-          const res = await fetch(url, {
-            method,
-            headers: { Authorization: 'Bearer ' + gisAccessToken },
-            body: form
-          });
-          const data = await res.json();
-          if (data.id) {
-            proj.driveFileId = data.id;
-            proj.lastSyncedAt = new Date().toISOString();
-            // Share with real participant emails
-            for (const pt of proj.participants) {
-              const email = (pt.email || '').trim().toLowerCase();
-              if (!email || email.includes('@example.com') || email === activeUserEmail) continue;
-              fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(data.id) + '/permissions?sendNotificationEmail=false', {
-                method: 'POST',
-                headers: {
-                  Authorization: 'Bearer ' + gisAccessToken,
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email })
-              }).catch(() => {});
-            }
-            saveState();
-            render();
-            showToast('Project synced to Google Drive.');
-          } else if (data.error) {
-            showToast('Drive error: ' + (data.error.message || 'Upload failed'));
-          }
-        } catch (err) {
-          showToast('Drive upload error: ' + err.message);
-        }
       });
 
       // Initial render
