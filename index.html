@@ -1392,8 +1392,17 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
+    window.addEventListener('error', function (ev) {
+      var el = document.getElementById('kanbanRowsStack');
+      if (el && !el.children.length) {
+        el.innerHTML = '<div class="glass-card" style="padding:16px;color:var(--accent-rose);">Runtime Error: ' + (ev.message || 'Unknown') + ' (line ' + ev.lineno + ')</div>';
+      }
+    });
+  </script>
+  <script>
     (function () {
       'use strict';
+      try {
 
       // --- Constants ---
       const STORAGE_KEY = 'emerald_kanban_v1';
@@ -2470,6 +2479,12 @@
 
       // Initial render
       render();
+      } catch (initErr) {
+        var el = document.getElementById('kanbanRowsStack');
+        if (el) {
+          el.innerHTML = '<div class="glass-card" style="padding:16px;color:var(--accent-rose);">Init Error: ' + (initErr && initErr.message ? initErr.message : initErr) + '</div>';
+        }
+      }
     })();
   </script>
 </body>
