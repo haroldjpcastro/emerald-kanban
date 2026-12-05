@@ -99,3 +99,17 @@ function loadProjectsFromDrive() {
   }
   return results;
 }
+
+/**
+ * Moves a deleted project's Drive JSON file to Trash.
+ * @param {string} fileId
+ */
+function trashDriveFile(fileId) {
+  if (!fileId) return { ok: false };
+  try {
+    DriveApp.getFileById(fileId).setTrashed(true);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false };
+  }
+}

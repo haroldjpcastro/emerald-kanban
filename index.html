@@ -1140,7 +1140,12 @@
           <span class="btn-label-desktop" id="activeUserLabel">Local Owner</span>
         </button>
         <button type="button" class="btn btn-sm" id="btnGoogleAuth" title="Google Drive Sync &amp; Sign In">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+          </svg>
           <span class="btn-label-desktop" id="btnGoogleAuthLabel">Sign in with Google</span>
         </button>
         <button type="button" class="btn btn-sm btn-primary" id="btnEmailReport" title="Email project status report">
@@ -1766,9 +1771,11 @@
         document.getElementById('btnRoleSimulator').classList.toggle('btn-active-mode', !isCloudMode);
         document.getElementById('btnGoogleAuth').classList.toggle('btn-active-mode', isCloudMode);
         document.getElementById('syncStatusText').textContent =
-          (activeProj && activeProj.driveFileId) ? 'Drive Synced' : (isCloudMode ? 'Cloud Active' : 'Local Storage');
+          (activeProj && activeProj.driveFileId)
+            ? ((isGasEnv || gisAccessToken) ? 'Drive Synced' : (isCloudMode ? 'Reconnect Google' : 'Local Storage'))
+            : (isCloudMode ? ((isGasEnv || gisAccessToken) ? 'Cloud Active' : 'Reconnect Google') : 'Local Storage');
         document.getElementById('syncStatusDot').style.color =
-          (activeProj && activeProj.driveFileId) || isCloudMode ? 'var(--emerald-bright)' : 'var(--accent-amber)';
+          (isGasEnv || gisAccessToken) ? 'var(--emerald-bright)' : 'var(--accent-amber)';
 
         // Telemetry (switchable via APP_CONFIG.telemetryMode: 'lanes' | 'cash')
         const visibleRowsCount = visibleProjects.reduce((acc, p) => acc + p.rows.length, 0);
@@ -1920,8 +1927,10 @@
           titleBtn.type = 'button';
           titleBtn.className = 'row-title-btn';
           titleBtn.disabled = !ownerMode;
-          titleBtn.textContent = row.name;
-          titleBtn.title = ownerMode ? 'Click to rename row' : 'Owner only';
+          titleBtn.innerHTML = ownerMode
+            ? `<span>${escapeHtml(row.name)}</span> <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.65; vertical-align:-1px;"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`
+            : escapeHtml(row.name);
+          titleBtn.title = ownerMode ? 'Click to rename lane' : 'Owner only';
           titleBtn.addEventListener('click', () => {
             openPromptDialog({
               title: 'Rename Kanban Row',
@@ -2346,6 +2355,7 @@
           message: `Delete project tab "${proj.name}" and all its lanes?`,
           confirmLabel: 'Delete Tab',
           onConfirm: () => {
+            if (proj.driveFileId) trashDriveFileQuietly(proj.driveFileId);
             state.projects = state.projects.filter((p) => p.id !== proj.id);
             state.activeProjectId = state.projects[0] ? state.projects[0].id : null;
             saveState();
@@ -2619,6 +2629,7 @@
         saveState();
         render();
         showToast('Loaded 2 SMB showcase projects (3 lanes).');
+        if (isGasEnv || gisAccessToken) syncAllUnsyncedProjects();
       });
 
       // --- Participants Modal ---
@@ -2828,11 +2839,13 @@
         openModal('authModal');
       }
 
-      function launchGisSignIn(clientId) {
+      function launchGisSignIn(clientId, silentMode) {
         const effectiveId = (clientId || DEFAULT_OAUTH_CLIENT_ID).trim();
         if (!effectiveId) {
-          openAuthModal();
-          showToast('Enter your Google OAuth 2.0 Client ID first.');
+          if (!silentMode) {
+            openAuthModal();
+            showToast('Enter your Google OAuth 2.0 Client ID first.');
+          }
           return;
         }
         try { localStorage.setItem(OAUTH_CLIENT_KEY, effectiveId); } catch (_) {}
@@ -2841,6 +2854,10 @@
           const tokenClient = google.accounts.oauth2.initTokenClient({
             client_id: effectiveId,
             scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
+            hint: activeUserEmail || undefined,
+            error_callback: () => {
+              if (silentMode) render();
+            },
             callback: (resp) => {
               if (resp && resp.access_token) {
                 gisAccessToken = resp.access_token;
@@ -2857,17 +2874,14 @@
                       saveState(true);
                     }
                     render();
-                    showToast(`Signed in as ${activeUserEmail} — syncing Drive...`);
-                    autoLoadGisFromDrive().then(() => {
-                      const active = getActiveProject();
-                      if (active) syncProjectQuietly(active);
-                    });
+                    if (!silentMode) showToast(`Signed in as ${activeUserEmail} — syncing Drive...`);
+                    autoLoadGisFromDrive().then(() => syncAllUnsyncedProjects());
                   }
                 });
               }
             }
           });
-          tokenClient.requestAccessToken();
+          tokenClient.requestAccessToken({ prompt: silentMode ? '' : 'select_account' });
         };
 
         if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
@@ -2876,7 +2890,7 @@
           const script = document.createElement('script');
           script.src = 'https://accounts.google.com/gsi/client';
           script.onload = startTokenFlow;
-          script.onerror = () => showToast('Failed to load Google Sign-In script.');
+          script.onerror = () => { if (!silentMode) showToast('Failed to load Google Sign-In script.'); };
           document.head.appendChild(script);
         }
       }
@@ -2954,30 +2968,60 @@
         if (dotEl && color) dotEl.style.color = color;
       }
 
-      function mergeDriveProjects(driveProjects) {
-        if (!Array.isArray(driveProjects) || driveProjects.length === 0) return 0;
-        let merged = 0;
-        driveProjects.forEach((dp) => {
+      function mergeDriveProjects(driveProjects, removeStaleDrive) {
+        const list = Array.isArray(driveProjects) ? driveProjects : [];
+        let changed = 0;
+        const driveFileIds = new Set(list.map((dp) => dp && dp.driveFileId).filter(Boolean));
+        if (removeStaleDrive) {
+          const beforeLen = state.projects.length;
+          state.projects = state.projects.filter((p) => !p.driveFileId || driveFileIds.has(p.driveFileId));
+          if (state.projects.length !== beforeLen) changed++;
+        }
+        list.forEach((dp) => {
           if (!dp || !dp.id) return;
           const idx = state.projects.findIndex((p) => p.id === dp.id);
           if (idx === -1) {
             state.projects.push(dp);
-            merged++;
+            changed++;
           } else {
             const localTs = state.projects[idx].lastSyncedAt ? Date.parse(state.projects[idx].lastSyncedAt) : 0;
             const driveTs = dp.lastSyncedAt ? Date.parse(dp.lastSyncedAt) : 0;
             if (driveTs >= localTs) {
               state.projects[idx] = dp;
-              merged++;
+              changed++;
             }
           }
         });
-        if (merged > 0) {
-          if (!state.activeProjectId && state.projects[0]) state.activeProjectId = state.projects[0].id;
+        if (changed > 0) {
+          if (!state.projects.some((p) => p.id === state.activeProjectId)) {
+            state.activeProjectId = state.projects[0] ? state.projects[0].id : null;
+          }
           saveState(true);
           render();
         }
-        return merged;
+        return changed;
+      }
+
+      function trashDriveFileQuietly(fileId) {
+        if (!fileId) return;
+        if (isGasEnv) {
+          google.script.run.trashDriveFile(fileId);
+          return;
+        }
+        if (gisAccessToken) {
+          fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId), {
+            method: 'PATCH',
+            headers: { Authorization: 'Bearer ' + gisAccessToken, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trashed: true })
+          }).catch(() => {});
+        }
+      }
+
+      async function syncAllUnsyncedProjects() {
+        const unsynced = getVisibleProjects().filter((p) => !p.driveFileId);
+        for (const p of unsynced) {
+          await syncProjectQuietly(p);
+        }
       }
 
       async function autoLoadGisFromDrive() {
@@ -3003,10 +3047,11 @@
                 }
               } catch (_) {}
             }
-            const count = mergeDriveProjects(loaded);
+            const count = mergeDriveProjects(loaded, true);
             setSyncPill('Drive Synced', 'var(--emerald-bright)');
             if (count > 0) showToast(`Synced ${count} project(s) from Google Drive.`);
           } else {
+            mergeDriveProjects([], true);
             setSyncPill('Drive Connected', 'var(--emerald-bright)');
           }
         } catch (_) {
@@ -3085,7 +3130,7 @@
           setSyncPill('Loading Drive...', 'var(--accent-teal)');
           google.script.run
             .withSuccessHandler((projects) => {
-              const count = mergeDriveProjects(projects);
+              const count = mergeDriveProjects(projects, true);
               setSyncPill('Drive Synced', 'var(--emerald-bright)');
               if (count > 0) showToast(`Auto-loaded ${count} project(s) from Drive.`);
             })
@@ -3101,8 +3146,13 @@
         launchGisSignIn(clientId);
       });
 
-      // Initial render
+      // Initial render & silent cloud session restore on static hosting
       render();
+      if (!isGasEnv && activeUserEmail && !gisAccessToken) {
+        let storedId = DEFAULT_OAUTH_CLIENT_ID;
+        try { storedId = localStorage.getItem(OAUTH_CLIENT_KEY) || DEFAULT_OAUTH_CLIENT_ID; } catch (_) {}
+        if (storedId) launchGisSignIn(storedId, true);
+      }
       } catch (initErr) {
         var el = document.getElementById('kanbanRowsStack');
         if (el) {
