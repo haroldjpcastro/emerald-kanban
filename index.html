@@ -975,6 +975,8 @@
       appearance: none;
       display: block;
       text-align: left;
+      min-height: 38px;
+      line-height: 1.4;
     }
 
     input:focus, select:focus, textarea:focus {
@@ -1079,6 +1081,7 @@
 
     .participant-row {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
@@ -1086,6 +1089,16 @@
       border-radius: 10px;
       background: var(--bg-subcard);
       border: 1px solid var(--glass-border);
+    }
+
+    .participant-row > div:first-child {
+      min-width: 0;
+      flex: 1 1 170px;
+      overflow-wrap: anywhere;
+    }
+
+    .participant-row > div:last-child {
+      flex-shrink: 0;
     }
 
     .info-callout {
