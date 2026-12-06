@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#060A08" id="metaThemeColor">
   <script>
     (function () {
@@ -148,10 +148,18 @@
       z-index: 40;
       padding-top: env(safe-area-inset-top, 0px);
       background: var(--bg-topbar);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
       border-bottom: 1px solid var(--glass-border);
       box-shadow: var(--specular-edge);
+    }
+
+    .topbar-glass {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background: var(--bg-topbar);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
     }
 
     .topbar-inner {
@@ -1110,6 +1118,55 @@
       border: 1px solid var(--glass-border);
       line-height: 1.45;
     }
+
+    /* Advisory Attribution Footer */
+    .advisory-footer {
+      margin-top: 24px;
+      padding: 18px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .advisory-footer-meta {
+      flex: 1 1 280px;
+      min-width: 0;
+    }
+    .advisory-footer-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--emerald-bright);
+      margin-bottom: 4px;
+    }
+    .advisory-footer-kicker a {
+      color: inherit;
+      text-decoration: underline;
+      text-decoration-color: rgba(16, 185, 129, 0.45);
+      text-underline-offset: 2px;
+    }
+    .advisory-footer-copy {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-muted);
+      max-width: 66ch;
+    }
+    .advisory-footer-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .advisory-footer-actions .btn {
+      min-height: 44px;
+      padding: 0 14px;
+      text-decoration: none;
+    }
   </style>
 </head>
 <body>
@@ -1117,6 +1174,7 @@
 
   <!-- Frosted Sticky Topbar -->
   <header class="topbar">
+    <div class="topbar-glass" aria-hidden="true"></div>
     <div class="topbar-inner">
       <div class="brand-lockup">
         <div class="brand-mark" aria-hidden="true">
@@ -1226,6 +1284,25 @@
 
     <!-- Kanban Rows -->
     <section class="kanban-rows-stack" id="kanbanRowsStack"></section>
+
+    <!-- Advisory Attribution Footer -->
+    <footer class="glass-card advisory-footer">
+      <div class="advisory-footer-meta">
+        <div class="advisory-footer-kicker">
+          Engineered by <a href="https://haroldjpcastro.github.io/" target="_blank" rel="noopener noreferrer">Harold Castro</a> · Strategic Operations &amp; AI Systems Architect
+        </div>
+        <p class="advisory-footer-copy">
+          Zero-bloat cross-functional execution board built on static HTML + Google Apps Script—replacing per-seat PM SaaS with $0 infrastructure cost.
+        </p>
+      </div>
+      <div class="advisory-footer-actions">
+        <a href="https://haroldjpcastro.github.io/" target="_blank" rel="noopener noreferrer" class="btn">Portfolio</a>
+        <a href="https://calendar.app.google/KG8VgEm2BWaaafAU6" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+          <span>Book Ops Systems Call</span>
+          <svg class="btn-icon-nudge" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </a>
+      </div>
+    </footer>
   </main>
 
   <!-- Task Modal -->
