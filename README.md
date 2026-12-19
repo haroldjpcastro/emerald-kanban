@@ -13,3 +13,14 @@ Multi-project, multi-row Kanban board built with the **Dr. Doom Emerald** produc
   - **Per-Tab Visibility**: Signing in with an email filters visible tabs to projects where that user is an Owner or Collaborator.
 - **Email Status Reports**: Pre-populates recipients from project roles and opens directly in **Gmail Web**, **Outlook Web**, or **Native Email Client** (`mailto:`).
 - **Storage & Security**: Defaults to `localStorage` with zero hardcoded API keys or secrets. Supports native Google Apps Script `DriveApp` sync and optional user-provided OAuth 2.0 Client ID for static hosting.
+
+## Links & Documentation
+- **Live App:** https://haroldjpcastro.github.io/emerald-kanban/
+- **Canonical Guide & Synthetic Example:** https://haroldjpcastro.github.io/tools/emerald-kanban/
+- **Portfolio:** https://haroldjpcastro.github.io/
+- **Custom / White-Label Inquiries:** https://calendar.app.google/KG8VgEm2BWaaafAU6
+
+## Limitations & Scope
+- Defaults to browser-local `localStorage`. Optional Google Drive sync uses user-provided OAuth credentials or native Apps Script `DriveApp`.
+- User-facing Owner/Collaborator roles govern UI behavior inside the board rather than enterprise SSO or server-enforced ACLs.
+- Not designed as a real-time multiplayer workspace or full Asana replacement (no Gantt/timeline dependencies or native Asana import).
